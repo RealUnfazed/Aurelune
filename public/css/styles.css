@@ -593,6 +593,7 @@ html.no-anim *, html.no-anim *::before, html.no-anim *::after {
 .dl-btn.dl-locked { color: var(--text-dim); }
 .dl-btn.dl-downloading { color: var(--gold); }
 .dl-ring.spin { animation: dl-spin 1s linear infinite; }
+.dl-ring circle { transition: stroke-dasharray .3s linear; } /* the arc glides between progress ticks instead of jumping */
 @keyframes dl-spin { to { transform: rotate(360deg); } }
 html.no-anim .dl-ring.spin { animation: none; }
 .trow-actions .dl-btn { opacity: 0; }

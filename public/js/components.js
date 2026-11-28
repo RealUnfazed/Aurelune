@@ -157,12 +157,30 @@ const DL_LABEL = {
   none: 'Download for offline listening', downloading: 'Downloading… tap to cancel', done: 'Downloaded — tap to remove',
   locked: 'Downloaded — go online to renew (offline licence ran out)',
 };
+const SPIN_MS = 1000; // one turn of a spinning ring: keep in step with `.dl-ring.spin` in styles.css
+/**
+ * How far through its turn a spinning ring is right now (in ms). Every ring is given this as a NEGATIVE animation-delay, so a ring built
+ * at any moment (a list drawn again, the player bar redrawn on play/pause, a download starting) carries on at the same angle as every
+ * other ring on screen, instead of snapping back to 12 o'clock and starting over. Rebuilding a ring is then invisible.
+ */
+function spinPhase() {
+  // performance.now() shares the animation timeline's clock but is always current; the timeline's own `currentTime` is only refreshed
+  // when a frame is produced, which can be well in the past when a ring is rebuilt from an event while the page is otherwise idle.
+  return Math.round(performance.now() % SPIN_MS);
+}
 function dlInner(state, progress) {
   if (state === 'downloading') {
-    const p = progress > 0 ? progress : 0.25, c = 2 * Math.PI * 8.5;
-    return `<svg class="dl-ring ${progress > 0 ? '' : 'spin'}" viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5" stroke="currentColor" opacity="0.25"/><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-dasharray="${(c * p).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 12 12)"/><rect x="9.6" y="9.6" width="4.8" height="4.8" rx="1" fill="currentColor" stroke="none"/></svg>`;
+    const p = progress > 0 ? progress : 0.25, c = 2 * Math.PI * 8.5, spin = !(progress > 0);
+    return `<svg class="dl-ring ${spin ? 'spin' : ''}"${spin ? ` style="animation-delay:-${spinPhase()}ms"` : ''} viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5" stroke="currentColor" opacity="0.25"/><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-dasharray="${(c * p).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 12 12)"/><rect x="9.6" y="9.6" width="4.8" height="4.8" rx="1" fill="currentColor" stroke="none"/></svg>`;
   }
   return state === 'done' ? icon('downloadDone') : state === 'locked' ? icon('lock') : icon('download');
+}
+/** The size became known while the ring was spinning: let it finish the turn it is on, THEN stop at 12 o'clock and show the arc (no snap back). */
+function settleRing(ring) {
+  if (!ring.classList.contains('spin') || ring.dataset.settling) return;
+  if (getComputedStyle(ring).animationName === 'none') { ring.classList.remove('spin'); return; } // animations are off: nothing to wait for
+  ring.dataset.settling = '1';
+  ring.addEventListener('animationiteration', () => { ring.classList.remove('spin'); delete ring.dataset.settling; }, { once: true });
 }
 /** The download button that sits next to a like button. Empty when this browser can't store downloads or the creator turned them off. */
 export function dlButton(item, cls = '') {
@@ -184,8 +202,12 @@ export function refreshDlButtons(root = document) {
     if (state === 'downloading') {
       const ring = b.querySelector('.dl-ring');
       const p = downloads.progressKey(key);
-      if (prev === 'downloading' && ring && p > 0) { const c = 2 * Math.PI * 8.5; ring.classList.remove('spin'); ring.querySelectorAll('circle')[1].setAttribute('stroke-dasharray', `${(c * p).toFixed(1)} ${c.toFixed(1)}`); }
-      else b.innerHTML = dlInner(state, p);
+      if (prev === 'downloading' && ring) {
+        // Already showing a ring: update it IN PLACE. Rebuilding it would restart its spin from 0° — and every running download
+        // fires an event on each progress tick, so with a few at once the rings were restarted dozens of times a second.
+        if (p > 0) { const c = 2 * Math.PI * 8.5; settleRing(ring); ring.querySelectorAll('circle')[1].setAttribute('stroke-dasharray', `${(c * p).toFixed(1)} ${c.toFixed(1)}`); }
+        // (size not known yet: leave the spinning ring exactly as it is)
+      } else b.innerHTML = dlInner(state, p);
     } else if (prev !== state) b.innerHTML = dlInner(state, 0);
     b.dataset.dlState = state;
   });

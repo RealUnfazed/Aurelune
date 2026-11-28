@@ -10,13 +10,13 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import rateLimit from 'express-rate-limit';
-import path from 'node:path';
 import { connectDb } from './db.js';
 import { attachUser } from './auth.js';
 import { privacyContext } from './privacy.js';
 import { ensureAdmin } from './bootstrap.js';
 import { HttpError, artSvg } from './util.js';
 import { PUBLIC_DIR, IMAGE_DIR } from './config.js';
+import { shellStatic, sendIndex } from './static.js';
 
 import authRoutes from './routes/auth.js';
 import embedRoutes from './embed.js';
@@ -89,9 +89,10 @@ api.use((req, _res, next) => next(new HttpError(404, `No such endpoint: ${req.me
 app.use('/api/v1', api);
 app.use(embedRoutes);
 
-// Static app shell (the SPA handles its own client-side routing)
-app.use(express.static(PUBLIC_DIR, { maxAge: '1h', index: false }));
-app.get(/^\/(?!api\/|media\/|art\/).*/, (_req, res) => res.sendFile(path.join(PUBLIC_DIR, 'index.html')));
+// Static app shell (the SPA handles its own client-side routing). The app's own code is always revalidated so a deploy reaches
+// browsers at once; see server/static.js.
+app.use(shellStatic(PUBLIC_DIR));
+app.get(/^\/(?!api\/|media\/|art\/).*/, sendIndex(PUBLIC_DIR));
 
 app.use((err, _req, res, _next) => {
   const status = err instanceof HttpError ? err.status : (err.status || err.statusCode || 500);

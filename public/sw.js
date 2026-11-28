@@ -1,12 +1,18 @@
 // Aurelune service worker. Its only job is to let the app OPEN without a connection (so offline downloads can be played):
 // it keeps a copy of the app shell (page, scripts, styles, fonts, icons) and of the pictures you have seen.
 // It never touches the API or audio: those always go to the network, and downloads live in the app's own encrypted storage.
-const VERSION = 'aur-shell-v13';
+const VERSION = 'aur-shell-v15';
 const IMAGES = 'aur-images-v1';
 const SHELL = ['/', '/css/styles.css', '/css/fonts.css', '/js/app.js', '/icon.svg', '/icon.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL).catch(() => {})).then(() => self.skipWaiting()));
+  // cache:'reload' goes straight to the network: the new worker must store the files as they are NOW, never copies the browser
+  // still held from an earlier deploy (older builds were served with a one-hour cache, and addAll() would have stored those).
+  e.waitUntil((async () => {
+    const c = await caches.open(VERSION);
+    await Promise.all(SHELL.map((u) => fetch(new Request(u, { cache: 'reload' })).then((r) => (r.ok ? c.put(u, r) : null)).catch(() => {})));
+    await self.skipWaiting();
+  })());
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSION && k !== IMAGES).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
@@ -17,10 +23,14 @@ async function trim(cache, max) {
   for (let i = 0; i < keys.length - max; i++) await cache.delete(keys[i]);
 }
 
-/** Network first, but a dead or crawling connection falls back to the cached copy after a few seconds instead of hanging the app. */
+/** Network first, but a dead or crawling connection falls back to the cached copy after a few seconds instead of hanging the app.
+ *  The app's own code is always REVALIDATED with the server (cache:'no-cache'): without that, a copy the browser's HTTP cache still thought
+ *  fresh was used and a new version could stay invisible for up to an hour. */
+const CODE = new Set(['script', 'style', 'manifest', 'worker', 'sharedworker']);
 async function netFirst(req, cacheKey) {
   const cached = await caches.match(cacheKey || req);
-  const net = fetch(req).then((r) => {
+  const revalidate = req.mode === 'navigate' || CODE.has(req.destination);
+  const net = (revalidate ? fetch(req, { cache: 'no-cache' }) : fetch(req)).then((r) => {
     if (r.ok) { const copy = r.clone(); caches.open(VERSION).then((c) => c.put(cacheKey || req, copy)).catch(() => {}); } // clone NOW: once the page starts reading r, it can't be cloned
     return r;
   });

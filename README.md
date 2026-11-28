@@ -403,6 +403,21 @@ Two things used to cause it, both fixed:
 - **No blinking when the player updates.** The player bar, the right panel and the phone full player are redrawn on every play/pause/like/speed change; pictures that didn't change are now kept as the same element instead of being thrown away and downloaded again (`snapImages` / `restoreImages` in `ui.js`).
 - Test: `test/integration/img_loading.py` (throttled download, same-element checks, upload downscaling) and `test/imgopt.test.mjs`.
 
+### Download button ring
+
+- The ring around a downloading item's button used to restart on every event: each running download fires an update per progress tick, and a ring whose size isn't known yet (still starting, or a file host that doesn't announce the length, like the real PostFile CDN) was rebuilt each time, restarting its spin from 0°. With a few downloads at once it looked like the animation replaying faster and faster (measured on the old build: 200–250 rebuilds per button in a two-second download, rings turning 4–20 times a second). Rings are now updated in place, button redraws are coalesced to one per frame, and the arc glides between ticks (`refreshDlButtons` in `components.js`, `app.js`).
+- **A ring that is rebuilt anyway is invisible.** Every spinning ring takes the current moment of the turn as a negative `animation-delay` (`spinPhase()` in `components.js`), so a ring created at any time (the player bar redrawn on every play/pause, a list drawn again) carries on at the same angle as every other ring and all rings turn in step. Before, the player-bar ring jumped each time the bar redrew.
+- **When the size becomes known** the ring finishes the turn it is on and then stops at 12 o'clock and shows the arc, instead of snapping back from a random angle (`settleRing`).
+- Tests: `test/integration/dl_ring_real.py` runs the real `downloads.js` against a stream shaped like the production CDN (dribbled, no `Content-Length`, 700 ms to the first byte; also a known-size variant) on search results, an album, the player bar and podcast episodes, and measures every spinning ring on every animation frame: one ring per button, about one turn per second, no jumps, rings in step. `dl_ring.py` fakes the events (4 indeterminate rings, 25 events: same elements, animation running unbroken).
+
+### Updates reach the browser at once (caching)
+
+- The app's own files (scripts, styles, the page, manifests, `sw.js`) used to be served with `Cache-Control: max-age=3600`, and the service worker went through the same HTTP cache. After a deploy a browser could keep running the old code for up to an hour (a normal reload doesn't re-check), so a fix could be live and still invisible. They are now sent as `no-cache` with a strong ETag: the browser keeps a copy but asks "changed?" every time and gets a tiny `304` when it hasn't (`server/static.js`). The service worker fetches the app's code with `cache: 'no-cache'` and its install step with `cache: 'reload'`. Fonts, icons and pictures keep an ordinary cache.
+- The ETag is a hash of the file's **bytes**, not size + mtime: serverless hosts can give every file the same fixed mtime, so an edit that keeps the length (`sw.js`: `v14` → `v15`) would otherwise look unchanged.
+- **First update only:** a browser that still holds an older build is served that build's copy of the code from its own cache once, so after deploying this version, reload twice (or hard-reload once). From then on a single reload picks up every deploy.
+- Cost: every page load now sends one conditional request per script/style (about 20). Unchanged files answer `304` with no body; on Vercel each of those is a function call, because every request is routed through `api/index`.
+- Tests: `test/static_etag.test.mjs` (`npm test`) and `test/integration/static_cache.py` (headers, 304/200, and in a real browser, with and without the service worker, a script changed on the server shows up after a normal reload).
+
 ### Loading placeholders (shimmer)
 
 - The shimmer is a lighter band sweeping across a base tone. On cards the base used to be the card's own colour, so the text bars were invisible and the cover tile was a flat grey: only a stray band showed. Cards now have their own tones (`--sk-a` / `--sk-b` in `styles.css`).

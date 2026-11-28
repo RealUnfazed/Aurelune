@@ -781,7 +781,13 @@ document.addEventListener('click', (e) => {
   e.stopPropagation(); e.preventDefault();
   toggleDownload(b.dataset.dl);
 }, true);
-downloads.addEventListener('change', () => refreshDlButtons());
+// Every progress tick of every running download fires `change` (hundreds a second with a few at once); redraw the buttons at most once per frame.
+let dlRefreshQueued = false;
+downloads.addEventListener('change', () => {
+  if (dlRefreshQueued) return;
+  dlRefreshQueued = true;
+  requestAnimationFrame(() => { dlRefreshQueued = false; refreshDlButtons(); });
+});
 player.addEventListener('notice', (e) => toast(e.detail.message, { err: !!e.detail.err }));
 
 function openTrackMenu(item, x, y) {
